@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>تحرير الخرطوم</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#1b1712;font-family:'Cairo',sans-serif;color:#fff}
+  #c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  .panel{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(20,16,10,.92);z-index:10;padding:20px;text-align:center}
+  .panel h1{margin:0;font-size:34px}
+  .sub{margin:0 0 8px;opacity:.8}
+  input{width:min(320px,90vw);padding:12px 14px;border-radius:10px;border:1px solid #6b5a3c;background:#2a241a;color:#fff;font:inherit;font-size:16px;text-align:left}
+  button{font:inherit;font-size:16px;padding:11px 18px;border-radius:10px;border:0;background:#2e7d32;color:#fff;cursor:pointer}
+  button.alt{background:#8a5a1c}
+  button.ghost{background:transparent;border:1px solid #8a7a5a}
+  .row{display:flex;gap:10px}
+  #authMsg{min-height:24px;color:#ffd27a;margin:4px 0;max-width:340px}
+  .note{font-size:12px;opacity:.65;max-width:340px}
+  #ui{display:none}
+  #hud{position:fixed;top:8px;right:8px;left:8px;display:flex;justify-content:space-between;gap:8px;z-index:5;font-size:14px;pointer-events:none}
+  .chip{background:rgba(0,0,0,.55);padding:6px 10px;border-radius:8px}
+  #cams{position:fixed;top:52px;right:8px;display:flex;flex-direction:column;gap:6px;z-index:5}
+  #cams button{padding:6px 10px;font-size:13px;background:rgba(0,0,0,.55);border:1px solid #6b5a3c}
+  #cams button.on{background:#2e7d32}
+  #msg{position:fixed;bottom:150px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.7);padding:10px 16px;border-radius:12px;max-width:90vw;text-align:center;z-index:5;display:none;font-size:16px}
+  #touch{position:fixed;bottom:14px;left:14px;right:14px;display:none;justify-content:space-between;z-index:6}
+  #touch .pad{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(2,56px);gap:6px;direction:ltr}
+  #touch button{background:rgba(0,0,0,.55);border:1px solid #8a7a5a;font-size:20px;padding:0;touch-action:none}
+  #fire{width:84px;height:84px;border-radius:50%;background:rgba(160,30,30,.8)!important;align-self:flex-end}
+  @media (hover:none){#touch{display:flex}}
+  #end .box{max-width:520px;line-height:1.9}
+  #end h2{margin:0}
+  #wall{font-size:14px;opacity:.85}
+  blockquote{margin:6px 0;padding:10px 14px;border-right:3px solid #2e7d32;background:rgba(255,255,255,.06);text-align:right}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="auth" class="panel">
+  <h1>تحرير الخرطوم</h1>
+  <p class="sub">مغامرة سودانية، الجزء الأول</p>
+  <input id="email" type="email" placeholder="البريد الإلكتروني" autocomplete="email">
+  <input id="pass" type="password" placeholder="كلمة المرور (6 أحرف على الأقل)" autocomplete="current-password">
+  <div class="row">
+    <button id="btnLogin">دخول</button>
+    <button id="btnSignup" class="alt">إنشاء حساب</button>
+  </div>
+  <button id="btnReset" class="ghost">نسيت كلمة المرور؟</button>
+  <button id="btnGuest" class="ghost">العب كضيف</button>
+  <p id="authMsg"></p>
+  <p class="note">عمل فني مستوحى من أحداث حقيقية، والشخصيات افتراضية. كلمات المرور تُدار بالكامل عبر Firebase ولا تُخزَّن في هذه اللعبة.</p>
+</div>
+
+<div id="ui">
+  <div id="hud">
+    <div class="chip" id="who"></div>
+    <div class="chip">المهمة: القصر</div>
+    <div class="chip">الصحة: <b id="hp">100</b></div>
+    <div class="chip">المعتدون: <b id="foes">0</b></div>
+    <div class="chip">مدنيون: <b id="civ">0/3</b></div>
+  </div>
+  <div id="cams"></div>
+  <div id="msg"></div>
+  <div id="touch">
+    <div class="pad">
+      <span></span><button data-t="f">▲</button><span></span>
+      <button data-t="l">◀</button><button data-t="b">▼</button><button data-t="r">▶</button>
+    </div>
+    <button id="fire" data-t="fire">نار</button>
+  </div>
+</div>
+
+<div id="end" class="panel" style="display:none">
+  <div class="box">
+    <h2 id="endTitle"></h2>
+    <div id="endBody"></div>
+    <br>
+    <button id="btnAgain">العب مرة أخرى</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* =====================================================
+   إعدادات الحسابات (Firebase Authentication)
+   1) أنشئ مشروعاً مجانياً في console.firebase.google.com
+   2) فعّل Authentication ثم Email/Password
+   3) انسخ إعدادات تطبيق الويب والصقها هنا بدل null
+   مثال:
+   const FIREBASE_CONFIG = {apiKey:"...",authDomain:"...",projectId:"...",appId:"..."};
+   ===================================================== */
+const FIREBASE_CONFIG = null;
+
+/* أسماء الشهداء: تُضاف من مصادر موثقة وبموافقة الأسر فقط */
+const MARTYRS = [];
+
+const $ = id => document.getElementById(id);
+let auth = null, fbAuth = null, uid = 'guest', started = false;
+
+const ERR = {
+  'auth/email-already-in-use': 'هذا البريد مسجل من قبل.',
+  'auth/invalid-email': 'البريد الإلكتروني غير صحيح.',
+  'auth/weak-password': 'كلمة المرور ضعيفة (6 أحرف على الأقل).',
+  'auth/invalid-credential': 'البريد أو كلمة المرور غير صحيحة.',
+  'auth/user-not-found': 'لا يوجد حساب بهذا البريد.',
+  'auth/wrong-password': 'كلمة المرور غير صحيحة.',
+  'auth/too-many-requests': 'محاولات كثيرة، انتظر قليلاً.',
+  'auth/network-request-failed': 'تحقق من اتصال الإنترنت.'
+};
+const say$ = t => { $('authMsg').textContent = t; };
+
+async function initFirebase() {
+  if (!FIREBASE_CONFIG) { say$('وضع تجريبي: لم يُربط نظام الحسابات بعد، يمكنك اللعب كضيف.'); return; }
+  try {
+    const appMod = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js');
+    fbAuth = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js');
+    auth = fbAuth.getAuth(appMod.initializeApp(FIREBASE_CONFIG));
+    fbAuth.onAuthStateChanged(auth, u => { if (u) { uid = u.uid; begin(u.email); } });
+  } catch (e) { say$('تعذر تحميل نظام الحسابات، يمكنك اللعب كضيف.'); }
+}
+
+async function doAuth(kind) {
+  if (!auth) { say$('نظام الحسابات غير مفعل بعد. العب كضيف.'); return; }
+  const e = $('email').value.trim(), p = $('pass').value;
+  if (!e || p.length < 6) { say$('اكتب البريد وكلمة مرور من 6 أحرف على الأقل.'); return; }
+  say$('جارٍ التنفيذ...');
+  try {
+    if (kind === 'signup') await fbAuth.createUserWithEmailAndPassword(auth, e, p);
+    else await fbAuth.signInWithEmailAndPassword(auth, e, p);
+  } catch (err) { say$(ERR[err.code] || 'حدث خطأ، حاول مرة أخرى.'); }
+}
+
+$('btnLogin').onclick = () => doAuth('login');
+$('btnSignup').onclick = () => doAuth('signup');
+$('btnGuest').onclick = () => begin('ضيف');
+$('btnAgain').onclick = () => location.reload();
+$('btnReset').onclick = async () => {
+  const e = $('email').value.trim();
+  if (!auth) { say$('نظام الحسابات غير مفعل بعد.'); return; }
+  if (!e) { say$('اكتب بريدك أولاً.'); return; }
+  try { await fbAuth.sendPasswordResetEmail(auth, e); say$('أُرسل رابط إعادة التعيين إلى بريدك.'); }
+  catch (err) { say$(ERR[err.code] || 'تعذر الإرسال.'); }
+};
+
+function begin(name) {
+  if (started) return;
+  started = true;
+  $('auth').style.display = 'none';
+  $('ui').style.display = 'block';
+  $('who').textContent = name;
+  startGame();
+}
+
+/* ===================== اللعبة ===================== */
+function startGame() {
+  const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const scene = new THREE.Scene();
+  const SKY = 0xe9c98b;
+  scene.background = new THREE.Color(SKY);
+  scene.fog = new THREE.Fog(SKY, 50, 150);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a6d4b, 1.1));
+  const sun = new THREE.DirectionalLight(0xfff2d0, 0.9);
+  sun.position.set(30, 50, 20);
+  scene.add(sun);
+  const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 320);
+
+  const mat = c => new THREE.MeshLambertMaterial({ color: c });
+  const box = (w, h, d, c) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c));
+  const plane = (w, h, c, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat(c));
+    m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); scene.add(m); return m;
+  };
+
+  /* العالم: شارع، مبانٍ، النيل، القصر */
+  plane(240, 240, 0xd8b878, 0, 0, 0);
+  plane(10, 140, 0x55575c, 0, 0.02, -10);
+  plane(40, 240, 0x2f7fb8, 80, 0.03, 0);
+
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const obstacles = [];
+  const tones = [0xc9b79c, 0xb8a58a, 0xd9cbb2, 0xa89478];
+  for (let i = 0; i < 70; i++) {
+    const side = rnd() < 0.5 ? -1 : 1;
+    const x = side * (10 + rnd() * 34), z = 45 - rnd() * 105;
+    const w = 4 + rnd() * 6, h = 4 + rnd() * 10, d = 4 + rnd() * 6;
+    const b = box(w, h, d, tones[i % 4]);
+    b.position.set(x, h / 2, z);
+    scene.add(b);
+    obstacles.push({ x, z, r: Math.max(w, d) / 2 + 0.2 });
+  }
+
+  const palace = box(28, 10, 10, 0xf4f1e8);
+  palace.position.set(0, 5, -66);
+  scene.add(palace);
+  const dome = box(10, 5, 8, 0xe8e2d2);
+  dome.position.set(0, 12, -66);
+  scene.add(dome);
+  obstacles.push({ x: -9, z: -66, r: 6 }, { x: 9, z: -66, r: 6 }, { x: 0, z: -66, r: 6 });
+
+  /* علم السودان على القصر: أحمر، أبيض، أسود، ومثلث أخضر */
+  const fc = document.createElement('canvas'); fc.width = 300; fc.height = 200;
+  const g = fc.getContext('2d');
+  g.fillStyle = '#d21034'; g.fillRect(0, 0, 300, 67);
+  g.fillStyle = '#ffffff'; g.fillRect(0, 67, 300, 66);
+  g.fillStyle = '#000000'; g.fillRect(0, 133, 300, 67);
+  g.fillStyle = '#007229'; g.beginPath(); g.moveTo(0, 0); g.lineTo(120, 100); g.lineTo(0, 200); g.closePath(); g.fill();
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(6, 4), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(fc), side: THREE.DoubleSide }));
+  flag.position.set(3.2, 17.5, -66);
+  scene.add(flag);
+  const pole = box(0.2, 8, 0.2, 0x888888);
+  pole.position.set(0.1, 16, -66);
+  scene.add(pole);
+
+  const goal = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 0.4, 24), new THREE.MeshBasicMaterial({ color: 0x2e7d32, transparent: true, opacity: 0.5 }));
+  goal.position.set(0, 0.25, -56);
+  goal.visible = false;
+  scene.add(goal);
+
+  /* الشخصيات */
+  const person = (bodyC, headC) => {
+    const grp = new THREE.Group();
+    const body = box(1, 1.5, 0.7, bodyC); body.position.y = 1.0; grp.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 10), mat(headC)); head.position.y = 2.1; grp.add(head);
+    return grp;
+  };
+  const addGun = grp => { const gun = box(0.18, 0.18, 1.1, 0x222222); gun.position.set(0.4, 1.2, -0.7); grp.add(gun); };
+
+  const player = person(0x4b5d2a, 0x7a4a2b); addGun(player);
+  player.position.set(0, 0, 44);
+  scene.add(player);
+
+  const enemies = [];
+  const ePos = [[-3, 28], [4, 20], [-4, 10], [3, 0], [-2, -10], [5, -20], [-4, -30], [2, -42]];
+  ePos.forEach(([x, z]) => {
+    const m = person(0x7a1f1f, 0x6b3f25); addGun(m);
+    m.position.set(x, 0, z);
+    scene.add(m);
+    enemies.push({ m, hp: 2, cd: 1 + rnd() * 2, alive: true });
+  });
+
+  const civs = [];
+  [[-8, 30], [9, 5], [-9, -25]].forEach(([x, z]) => {
+    const m = person(0x2b6cb0, 0x8a5a3a);
+    m.position.set(x, 0, z);
+    scene.add(m);
+    civs.push({ m, saved: false });
+  });
+
+  const kits = [];
+  [[2, 36], [-3, -15]].forEach(([x, z]) => {
+    const m = box(0.8, 0.6, 0.8, 0xffffff);
+    m.position.set(x, 0.4, z);
+    scene.add(m);
+    kits.push({ m, used: false });
+  });
+
+  /* الإدخال */
+  const keys = new Set();
+  const touch = { f: 0, b: 0, l: 0, r: 0, fire: 0 };
+  document.querySelectorAll('[data-t]').forEach(b => {
+    const k = b.dataset.t;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); touch[k] = 1; });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, () => { touch[k] = 0; }));
+  });
+
+  /* الكاميرات: يختار اللاعب الزاوية */
+  const CAMS = ['خلف الكتف', 'من الأعلى', 'جانبية', 'مائلة', 'منظور أول'];
+  let camIdx = 0;
+  const camBox = $('cams');
+  CAMS.forEach((n, i) => {
+    const b = document.createElement('button');
+    b.textContent = (i + 1) + ' · ' + n;
+    b.onclick = () => setCam(i);
+    camBox.appendChild(b);
+  });
+  function setCam(i) {
+    camIdx = i;
+    [...camBox.children].forEach((b, j) => b.classList.toggle('on', j === i));
+  }
+  setCam(0);
+
+  addEventListener('keydown', e => {
+    if (e.code.startsWith('Digit')) { const n = +e.code.slice(5); if (n >= 1 && n <= 5) setCam(n - 1); return; }
+    if (e.code === 'KeyC') { setCam((camIdx + 1) % 5); return; }
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+    keys.add(e.code);
+  });
+  addEventListener('keyup', e => keys.delete(e.code));
+
+  /* حالة اللعب */
+  let state = 'play', heading = 0, hp = 100, cool = 0, kills = 0, saved = 0, lowSaid = false;
+  const bullets = [];
+  const dir = new THREE.Vector3(), tmp = new THREE.Vector3();
+  const camLook = new THREE.Vector3(0, 1, 40);
+
+  /* الحوارات */
+  const msg = $('msg');
+  let msgTimer = null;
+  const queue = [];
+  function say(who, text, ms = 3600) { queue.push({ who, text, ms }); if (!msgTimer) nextMsg(); }
+  function nextMsg() {
+    const q = queue.shift();
+    if (!q) { msg.style.display = 'none'; msgTimer = null; return; }
+    msg.style.display = 'block';
+    msg.innerHTML = '<b>' + q.who + ':</b> ' + q.text;
+    msgTimer = setTimeout(nextMsg, q.ms);
+  }
+  say('النقيب عاصم', 'الصبر يا سيف، نمشي خطوة خطوة، وكل زول يحمي ضهر أخوه.');
+  say('الرقيب سيف', 'تمام يا كابتن، ماشين.');
+
+  /* دوال مساعدة */
+  function resolve(p, rad) {
+    for (const o of obstacles) {
+      const dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz), min = o.r + rad;
+      if (d < min && d > 0.0001) { p.x = o.x + dx / d * min; p.z = o.z + dz / d * min; }
+    }
+  }
+  function shoot(from, d, friendly) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), new THREE.MeshBasicMaterial({ color: friendly ? 0xffe066 : 0xff5533 }));
+    m.position.copy(from).addScaledVector(d, 0.9); m.position.y = 1.2;
+    scene.add(m);
+    bullets.push({ m, v: d.clone().multiplyScalar(friendly ? 42 : 20), life: 1.6, friendly });
+  }
+  function finish(win) {
+    state = win ? 'win' : 'lose';
+    $('end').style.display = 'flex';
+    $('endTitle').textContent = win ? 'الخرطوم حرة' : 'انتهت المحاولة';
+    if (!win) { $('endBody').textContent = 'لا بأس، خذ نفساً وأعد المحاولة.'; return; }
+    try { const k = 'kh_' + uid; const n = (+localStorage.getItem(k) || 0) + 1; localStorage.setItem(k, n); } catch (e) {}
+    const wall = MARTYRS.length ? MARTYRS.join(' · ') : 'تُضاف هنا أسماء الشهداء الأبطال بعد جمعها من مصادر موثقة وبموافقة أسرهم.';
+    $('endBody').innerHTML =
+      '<blockquote>إلى جنودنا الذين وقفوا حين انكسر الصمت، وإلى كل من بذل روحه لتبقى الخرطوم لأهلها: ما كان النصر هبة، بل ثمناً دفعتموه من أعماركم. رحمة الله على الشهداء، وشفاء للجرحى، وعودة سالمة للمفقودين. السودان باقٍ بكم، والخرطوم حرة.</blockquote>' +
+      '<div id="wall"><b>جدار الشهداء</b><br>' + wall + '</div><p>يتبع في الجزء الثاني: «الشريان»</p>';
+  }
+
+  /* التحديث */
+  function update(dt) {
+    const up = keys.has('KeyW') || keys.has('ArrowUp') || touch.f;
+    const down = keys.has('KeyS') || keys.has('ArrowDown') || touch.b;
+    const left = keys.has('KeyA') || keys.has('ArrowLeft') || touch.l;
+    const right = keys.has('KeyD') || keys.has('ArrowRight') || touch.r;
+    const fire = keys.has('Space') || touch.fire;
+
+    if (state === 'play') {
+      heading += ((left ? 1 : 0) - (right ? 1 : 0)) * 2.4 * dt;
+      player.rotation.y = heading;
+      dir.set(-Math.sin(heading), 0, -Math.cos(heading));
+      const mv = (up ? 1 : 0) - (down ? 1 : 0);
+      player.position.addScaledVector(dir, mv * 9 * dt * (mv < 0 ? 0.6 : 1));
+      resolve(player.position, 0.6);
+      player.position.x = Math.max(-60, Math.min(55, player.position.x));
+      player.position.z = Math.max(-62, Math.min(60, player.position.z));
+
+      cool -= dt;
+      if (fire && cool <= 0) { shoot(player.position, dir, true); cool = 0.28; }
+
+      /* الأعداء */
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        const dx = player.position.x - e.m.position.x, dz = player.position.z - e.m.position.z;
+        const d = Math.hypot(dx, dz) || 1;
+        e.m.rotation.y = Math.atan2(-dx, -dz);
+        if (d < 30 && d > 8) {
+          e.m.position.x += dx / d * 2.4 * dt;
+          e.m.position.z += dz / d * 2.4 * dt;
+          resolve(e.m.position, 0.6);
+        }
+        if (d < 24) {
+          e.cd -= dt;
+          if (e.cd <= 0) {
+            const a = Math.atan2(dx, dz) + (rnd() - 0.5) * 0.3;
+            tmp.set(Math.sin(a), 0, Math.cos(a));
+            shoot(e.m.position, tmp, false);
+            e.cd = 1.4 + rnd() * 1.2;
+          }
+        }
+      }
+
+      /* الرصاص */
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.m.position.addScaledVector(b.v, dt);
+        b.life -= dt;
+        let dead = b.life <= 0;
+        if (!dead) for (const o of obstacles) if (Math.hypot(b.m.position.x - o.x, b.m.position.z - o.z) < o.r) { dead = true; break; }
+        if (!dead && b.friendly) {
+          for (const e of enemies) {
+            if (e.alive && Math.hypot(b.m.position.x - e.m.position.x, b.m.position.z - e.m.position.z) < 1) {
+              e.hp--; dead = true;
+              if (e.hp <= 0) {
+                e.alive = false; scene.remove(e.m); kills++;
+                if (kills === 1) say('المقاتل مهدي', 'الله أكبر! كمّل يا سيف، ما تقيف.');
+                if (kills === enemies.length) { goal.visible = true; say('النقيب عاصم', 'الطريق نضف، اتجه للقصر، العلم ينتظرك.'); }
+              }
+              break;
+            }
+          }
+        } else if (!dead && !b.friendly) {
+          if (Math.hypot(b.m.position.x - player.position.x, b.m.position.z - player.position.z) < 0.9) {
+            hp -= 8; dead = true;
+            if (hp < 30 && !lowSaid) { lowSaid = true; say('المسعفة آمنة', 'سيف! خد بالك، دور على الصندوق الأبيض.'); }
+          }
+        }
+        if (dead) { scene.remove(b.m); bullets.splice(i, 1); }
+      }
+
+      /* المدنيون والإسعاف */
+      const lines = ['ربنا يحفظكم يا ولادي.', 'الله يكتب ليكم النصر.', 'يا ولدي، أنا لسه بحلم أرجع بيتي.'];
+      for (const c of civs) {
+        if (!c.saved && Math.hypot(player.position.x - c.m.position.x, player.position.z - c.m.position.z) < 2.6) {
+          c.saved = true; saved++;
+          c.m.children[0].material.color.set(0x38c172);
+          say('الحاجة ست البنات', lines[saved - 1]);
+        }
+      }
+      for (const k of kits) {
+        if (!k.used && Math.hypot(player.position.x - k.m.position.x, player.position.z - k.m.position.z) < 1.8) {
+          k.used = true; scene.remove(k.m); hp = Math.min(100, hp + 30);
+        }
+      }
+
+      if (hp <= 0) { hp = 0; finish(false); }
+      if (goal.visible && Math.hypot(player.position.x - goal.position.x, player.position.z - goal.position.z) < 4) finish(true);
+
+      $('hp').textContent = Math.max(0, Math.round(hp));
+      $('foes').textContent = enemies.length - kills;
+      $('civ').textContent = saved + '/' + civs.length;
+    }
+
+    /* موضع الكاميرا حسب الزاوية المختارة */
+    const p = player.position;
+    const f = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
+    const target = new THREE.Vector3(), look = new THREE.Vector3();
+    player.visible = camIdx !== 4;
+    if (camIdx === 0) { target.copy(p).addScaledVector(f, -8).add(new THREE.Vector3(0, 4.5, 0)); look.copy(p).addScaledVector(f, 6).add(new THREE.Vector3(0, 1, 0)); }
+    else if (camIdx === 1) { target.set(p.x, 42, p.z + 0.01); look.copy(p); }
+    else if (camIdx === 2) { target.set(p.x + 30, 7, p.z); look.set(p.x, 2, p.z); }
+    else if (camIdx === 3) { target.set(p.x + 22, 24, p.z + 22); look.copy(p); }
+    else { target.copy(p).add(new THREE.Vector3(0, 1.6, 0)).addScaledVector(f, 0.4); look.copy(p).add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(f, 12); }
+    const k = camIdx === 4 ? 1 : 1 - Math.exp(-9 * dt);
+    cam.position.lerp(target, k);
+    camLook.lerp(look, k);
+    cam.lookAt(camLook);
+    flag.rotation.y = Math.sin(performance.now() / 400) * 0.15;
+  }
+
+  function resize() {
+    renderer.setSize(innerWidth, innerHeight, false);
+    cam.aspect = innerWidth / innerHeight;
+    cam.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  let last = performance.now();
+  function frame(t) {
+    const dt = Math.min(0.05, (t - last) / 1000);
+    last = t;
+    update(dt);
+    renderer.render(scene, cam);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+initFirebase();
+</script>
+</body>
+</html>
